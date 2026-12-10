@@ -621,6 +621,138 @@
         let pieChartInstance = null;
         let barChartInstance = null;
 
+        // =========================================================================
+        // FUNGSI CLEANING & TRANSLASI EMOJI + SLANG
+        // =========================================================================
+        function cleanAndTranslateText(rawText) {
+            let text = String(rawText || '');
+            let emojiHits = 0;
+            let slangHits = 0;
+
+            // 1. Translasi Emoji ke kata bermakna sentimen
+            for (const [emoji, meaning] of Object.entries(EMOJI_DICTIONARY)) {
+                if (text.includes(emoji)) {
+                    const count = text.split(emoji).length - 1;
+                    emojiHits += count;
+                    text = text.split(emoji).join(` ${meaning} `);
+                }
+            }
+
+            // 2. Case folding (huruf kecil) & hapus simbol/angka/tanda baca
+            text = text.toLowerCase().replace(/[^a-z\s]/g, ' ');
+
+            // 3. Tokenizing & Normalisasi Kata Slang + Stopword Removal
+            const rawTokens = text.split(/\s+/).filter(Boolean);
+            const cleanTokens = [];
+
+            rawTokens.forEach(token => {
+                let normalized = token;
+                if (Object.prototype.hasOwnProperty.call(SLANG_DICTIONARY, token)) {
+                    normalized = SLANG_DICTIONARY[token];
+                    slangHits++;
+                }
+
+                // Pecah jika hasil normalisasi terdiri dari lebih dari 1 kata (misal: "mantap betul")
+                normalized.split(/\s+/).forEach(subToken => {
+                    if (subToken.length > 1 && !STOPWORDS.has(subToken)) {
+                        cleanTokens.push(subToken);
+                    }
+                });
+            });
+
+            return {
+                cleanedText: cleanTokens.join(' '),
+                tokens: cleanTokens,
+                emojiHits,
+                slangHits
+            };
+        }
+
+        // =========================================================================
+        // ALGORITMA MULTINOMIAL NAIVE BAYES
+        // =========================================================================
+        const nbClassifier = {
+            classes: ['positif', 'negatif', 'netral'],
+            priors: {},
+            wordCounts: {},
+            totalWordsPerClass: {},
+            vocabulary: new Set(),
+
+            train(trainingCorpus) {
+                const docCounts = { positif: 0, negatif: 0, netral: 0 };
+                this.wordCounts = { positif: {}, negatif: {}, netral: {} };
+                this.totalWordsPerClass = { positif: 0, negatif: 0, netral: 0 };
+                this.vocabulary = new Set();
+
+                let totalDocs = 0;
+
+                trainingCorpus.forEach(doc => {
+                    const cls = doc.label;
+                    if (!this.classes.includes(cls)) return;
+
+                    docCounts[cls]++;
+                    totalDocs++;
+
+                    const { tokens } = cleanAndTranslateText(doc.text);
+                    tokens.forEach(token => {
+                        this.vocabulary.add(token);
+                        this.wordCounts[cls][token] = (this.wordCounts[cls][token] || 0) + 1;
+                        this.totalWordsPerClass[cls]++;
+                    });
+                });
+
+                this.classes.forEach(cls => {
+                    this.priors[cls] = (docCounts[cls] + 1) / (totalDocs + this.classes.length);
+                });
+            },
+
+            predictFromCleanTokens(tokens) {
+                if (this.vocabulary.size === 0) {
+                    this.train(BASE_TRAINING_CORPUS);
+                }
+
+                const vocabSize = Math.max(this.vocabulary.size, 1);
+                const logScores = {};
+
+                this.classes.forEach(cls => {
+                    let logProb = Math.log(this.priors[cls] || (1 / 3));
+                    const denominator = this.totalWordsPerClass[cls] + vocabSize;
+
+                    tokens.forEach(token => {
+                        const freq = this.wordCounts[cls][token] || 0;
+                        const likelihood = (freq + 1) / denominator;
+                        logProb += Math.log(likelihood);
+                    });
+
+                    logScores[cls] = logProb;
+                });
+
+                // Konversi log-likelihood ke persentase Softmax
+                const maxLog = Math.max(...Object.values(logScores));
+                const expScores = {};
+                let sumExp = 0;
+
+                this.classes.forEach(cls => {
+                    expScores[cls] = Math.exp(logScores[cls] - maxLog);
+                    sumExp += expScores[cls];
+                });
+
+                const probabilities = {};
+                this.classes.forEach(cls => {
+                    probabilities[cls] = Number(((expScores[cls] / sumExp) * 100).toFixed(1));
+                });
+
+                const sorted = Object.entries(probabilities).sort((a, b) => b[1] - a[1]);
+                const bestClass = sorted[0][0];
+
+                return {
+                    sentiment: bestClass,
+                    confidence: probabilities[bestClass],
+                    probabilities
+                };
+            }
+        };
+
         // Fungsi Notifikasi Toast
         function showToast(message, type = 'success') {
             const container = document.getElementById('toast-container');
