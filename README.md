@@ -1118,9 +1118,10 @@
             reader.onload = function(e) {
                 try {
                     const data = new Uint8Array(e.target.result);
-                    const workbook = XLSX.read(data, { type: 'array' });
+                    const workbook = XLSX.read(data, { type: 'array', cellDates: true });
                     const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-                    const rawMatrix = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: "" });
+                    // raw: false menjaga format teks/tanggal persis seperti yang ditampilkan di Excel
+                    const rawMatrix = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: "", raw: false });
 
                     if (rawMatrix.length === 0) {
                         showToast('File Excel kosong!', 'error');
@@ -1135,32 +1136,61 @@
                     let ulasanIdx = -1;
                     let namaIdx = -1;
                     let labelIdx = -1;
+                    let dateIdx = -1;
                     let startIndex = 0;
                     let detectedHeaders = [];
 
                     if (hasHeader) {
                         startIndex = 1;
                         detectedHeaders = rawMatrix[0].map((c, i) => String(c).trim() || `Kolom ${i + 1}`);
-                        namaIdx = firstRowLower.findIndex(c => c.includes('nama') || c.includes('user') || c.includes('pengguna') || c.includes('author'));
-                        ulasanIdx = firstRowLower.findIndex(c => c.includes('ulasan') || c.includes('review') || c.includes('komentar') || c.includes('teks') || c.includes('text') || c.includes('content'));
+                        namaIdx = firstRowLower.findIndex(c => ['nama', 'user', 'username', 'pengguna', 'author', 'userName'].some(k => c === k || c.includes(k)));
+                        // Prioritaskan kecocokan persis (exact match) untuk kolom ulasan/text agar tidak tertukar dengan ID
+                        ulasanIdx = firstRowLower.findIndex(c => ['ulasan', 'review', 'komentar', 'teks', 'text', 'content'].includes(c));
+                        if (ulasanIdx === -1) {
+                            ulasanIdx = firstRowLower.findIndex(c => ['ulasan', 'review', 'komentar', 'teks', 'text', 'content'].some(k => c.includes(k)));
+                        }
                         labelIdx = firstRowLower.findIndex(c => c.includes('label') || c.includes('sentimen') || c.includes('kelas'));
+                        dateIdx = firstRowLower.findIndex(c => ['date', 'tanggal', 'at', 'waktu', 'created_at', 'reviewCreatedVersion'].some(k => c === k || c.includes('date') || c.includes('tanggal')));
                     } else {
                         detectedHeaders = rawMatrix[0].map((_, i) => `Kolom ${i + 1}`);
                     }
 
                     if (ulasanIdx === -1) {
-                        const sampleRow = rawMatrix.slice(startIndex).find(r => r.some(c => String(c).trim() !== '')) || [];
-                        let maxLen = -1;
-                        sampleRow.forEach((cell, idx) => {
-                            const str = String(cell).trim();
-                            if (str.length > maxLen && !['positif', 'negatif', 'netral'].includes(str.toLowerCase())) {
-                                maxLen = str.length;
+                        // Hitung rata-rata panjang teks dari 10 baris pertama agar akurat memilih kolom ulasan
+                        const sampleRows = rawMatrix.slice(startIndex, startIndex + 10).filter(r => r.some(c => String(c).trim() !== ''));
+                        let bestAvgLen = -1;
+                        detectedHeaders.forEach((_, idx) => {
+                            if (idx === dateIdx || idx === namaIdx || idx === labelIdx) return;
+                            const totalLen = sampleRows.reduce((sum, r) => sum + String(r[idx] ?? '').trim().length, 0);
+                            const avgLen = sampleRows.length ? totalLen / sampleRows.length : 0;
+                            if (avgLen > bestAvgLen) {
+                                bestAvgLen = avgLen;
                                 ulasanIdx = idx;
                             }
                         });
                         if (ulasanIdx === -1) ulasanIdx = 0;
-                        if (namaIdx === -1 && sampleRow.length > 1 && ulasanIdx !== 0) namaIdx = 0;
+                        if (namaIdx === -1 && detectedHeaders.length > 1 && ulasanIdx !== 0) namaIdx = 0;
                     }
+
+                    // Helper konversi jika masih ada angka serial tanggal Excel (misal 45782.329)
+                    const formatExcelDateCell = (val, colIdx) => {
+                        const str = val !== undefined && val !== null ? String(val).trim() : '';
+                        if (colIdx === dateIdx && /^\d{5}(\.\d+)?$/.test(str)) {
+                            const serial = parseFloat(str);
+                            const utcDays = Math.floor(serial - 25569);
+                            const dateObj = new Date(utcDays * 86400 * 1000);
+                            const fracDay = serial - Math.floor(serial);
+                            const totalSeconds = Math.round(fracDay * 86400);
+                            const hrs = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+                            const mins = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+                            const secs = String(totalSeconds % 60).padStart(2, '0');
+                            const yyyy = dateObj.getUTCFullYear();
+                            const mm = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
+                            const dd = String(dateObj.getUTCDate()).padStart(2, '0');
+                            return `${yyyy}-${mm}-${dd} ${hrs}:${mins}:${secs}`;
+                        }
+                        return str;
+                    };
 
                     // Simpan SEMUA baris dan SEMUA kolom asli persis seperti di Excel/CSV
                     const importedRawRows = [];
@@ -1173,9 +1203,9 @@
                         const rawLabel = labelIdx !== -1 ? String(row[labelIdx] ?? '').toLowerCase().trim() : '';
                         const validLabel = ['positif', 'negatif', 'netral'].includes(rawLabel) ? rawLabel : null;
 
-                        // Pastikan panjang cell setiap baris sejajar dengan jumlah header
+                        // Pastikan panjang cell setiap baris sejajar dengan jumlah header & format tanggal rapi
                         const alignedCells = detectedHeaders.map((_, colIdx) =>
-                            row[colIdx] !== undefined && row[colIdx] !== null ? String(row[colIdx]) : ''
+                            formatExcelDateCell(row[colIdx], colIdx)
                         );
 
                         importedRawRows.push({
