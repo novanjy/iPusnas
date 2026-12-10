@@ -261,7 +261,7 @@
                     </div>
                     <div class="overflow-x-auto max-h-[520px]">
                         <table class="w-full text-left border-collapse">
-                            <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600 z-10">
+                            <thead id="full-dataset-head" class="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600 z-10">
                                 <tr>
                                     <th class="py-3 px-4 w-12">No</th>
                                     <th class="py-3 px-4">Pengguna</th>
@@ -610,7 +610,8 @@
         ];
 
         // State Aplikasi
-        let rawDataset = [];       // Menyimpan data mentah hasil import
+        let rawHeaders = ['Pengguna', 'Ulasan']; // Menyimpan header asli sesuai file Excel/CSV
+        let rawDataset = [];       // Menyimpan data mentah hasil import beserta kolom aslinya
         let currentDataset = [];   // Menyimpan data yang ditampilkan di tabel
         let pipelineStage = 'RAW'; // 'RAW' | 'CLEANED' | 'LABELED'
         let removedBlankCount = 0;
@@ -635,146 +636,30 @@
         }
 
         // =========================================================================
-        // FUNGSI INTI CLEANING: EMOJI TRANSLATION + SLANG NORMALIZATION + STOPWORDS
+        // TAHAP 1: IMPORT DATA MENTAH (TAMPILKAN APA ADANYA SESUAI KOLOM EXCEL)
         // =========================================================================
-        function cleanAndTranslateText(rawText) {
-            let text = String(rawText || '');
-            let emojiHits = 0;
-            let slangHits = 0;
+        function loadRawDataset(rows, customHeaders = null) {
+            rawHeaders = customHeaders && customHeaders.length > 0 ? customHeaders : ['Pengguna', 'Ulasan'];
 
-            // 1. Artikan Emoji menjadi kata bermakna sebelum tanda baca dihapus
-            for (const [emoji, meaning] of Object.entries(EMOJI_DICTIONARY)) {
-                if (text.includes(emoji)) {
-                    const count = text.split(emoji).length - 1;
-                    emojiHits += count;
-                    text = text.split(emoji).join(` ${meaning} `);
-                }
-            }
-
-            // 2. Case Folding & Hapus simbol/angka
-            text = text.toLowerCase().replace(/[^a-z\s]/g, ' ');
-
-            // 3. Tokenizing & Normalisasi Kata Slang / Tidak Baku
-            const rawTokens = text.split(/\s+/).filter(Boolean);
-            const normalizedTokens = [];
-
-            rawTokens.forEach(token => {
-                if (SLANG_DICTIONARY[token]) {
-                    slangHits++;
-                    const mappedWords = SLANG_DICTIONARY[token].split(/\s+/);
-                    normalizedTokens.push(...mappedWords);
-                } else {
-                    normalizedTokens.push(token);
-                }
-            });
-
-            // 4. Stopword Removal & Filter panjang kata minimal
-            const finalTokens = normalizedTokens.filter(w => w.length > 2 && !STOPWORDS.has(w));
-
-            return {
-                cleanedText: finalTokens.join(' '),
-                tokens: finalTokens,
-                emojiHits,
-                slangHits
-            };
-        }
-
-        // Kelas Algoritma Multinomial Naive Bayes
-        class MultinomialNaiveBayes {
-            constructor() {
-                this.classes = ['positif', 'negatif', 'netral'];
-                this.priors = {};
-                this.wordCounts = { positif: {}, negatif: {}, netral: {} };
-                this.totalWords = { positif: 0, negatif: 0, netral: 0 };
-                this.vocab = new Set();
-            }
-
-            train(dataset) {
-                const docCounts = { positif: 0, negatif: 0, netral: 0 };
-                this.wordCounts = { positif: {}, negatif: {}, netral: {} };
-                this.totalWords = { positif: 0, negatif: 0, netral: 0 };
-                this.vocab = new Set();
-
-                dataset.forEach(item => {
-                    const cls = item.label;
-                    if (!this.classes.includes(cls)) return;
-                    docCounts[cls]++;
-                    const { tokens } = cleanAndTranslateText(item.text);
-                    tokens.forEach(token => {
-                        this.vocab.add(token);
-                        this.wordCounts[cls][token] = (this.wordCounts[cls][token] || 0) + 1;
-                        this.totalWords[cls]++;
-                    });
-                });
-
-                const totalDocs = dataset.length || 1;
-                this.classes.forEach(cls => {
-                    this.priors[cls] = docCounts[cls] / totalDocs;
-                });
-            }
-
-            predictFromCleanTokens(tokens) {
-                const vocabSize = Math.max(1, this.vocab.size);
-                const logProbs = {};
-
-                this.classes.forEach(cls => {
-                    let logProb = Math.log(Math.max(1e-9, this.priors[cls]));
-                    const denominator = this.totalWords[cls] + vocabSize;
-
-                    tokens.forEach(token => {
-                        const count = this.wordCounts[cls][token] || 0;
-                        const likelihood = (count + 1) / denominator;
-                        logProb += Math.log(likelihood);
-                    });
-                    logProbs[cls] = logProb;
-                });
-
-                const maxLog = Math.max(...Object.values(logProbs));
-                let sumExp = 0;
-                const expScores = {};
-                this.classes.forEach(cls => {
-                    expScores[cls] = Math.exp(logProbs[cls] - maxLog);
-                    sumExp += expScores[cls];
-                });
-
-                const probabilities = {};
-                let bestClass = 'netral';
-                let bestScore = -1;
-
-                this.classes.forEach(cls => {
-                    const pct = Number(((expScores[cls] / sumExp) * 100).toFixed(2));
-                    probabilities[cls] = pct;
-                    if (pct > bestScore) {
-                        bestScore = pct;
-                        bestClass = cls;
-                    }
-                });
+            rawDataset = rows.map((r, idx) => {
+                // Jika r sudah membawa rawCells (dari file Excel/CSV), gunakan persis seperti aslinya
+                const cells = Array.isArray(r.rawCells)
+                    ? r.rawCells
+                    : [r.nama || `Pengguna #${idx + 1}`, r.ulasan !== undefined ? String(r.ulasan) : ''];
 
                 return {
-                    sentiment: bestClass,
-                    confidence: bestScore,
-                    probabilities: probabilities
+                    id: idx + 1,
+                    rawCells: cells,
+                    nama: r.nama || `Pengguna #${idx + 1}`,
+                    ulasanMentah: r.ulasan !== undefined && r.ulasan !== null ? String(r.ulasan) : '',
+                    ulasanBersih: null,
+                    tokens: [],
+                    sentiment: null,
+                    confidence: null,
+                    actualLabel: r.label || null,
+                    isBlank: String(r.ulasan || '').trim() === ''
                 };
-            }
-        }
-
-        const nbClassifier = new MultinomialNaiveBayes();
-
-        // =========================================================================
-        // TAHAP 1: IMPORT DATA MENTAH (TAMPILKAN APA ADANYA TANPA CLEANING)
-        // =========================================================================
-        function loadRawDataset(rows) {
-            rawDataset = rows.map((r, idx) => ({
-                id: idx + 1,
-                nama: r.nama || `Pengguna #${idx + 1}`,
-                ulasanMentah: r.ulasan !== undefined && r.ulasan !== null ? String(r.ulasan) : '',
-                ulasanBersih: null,
-                tokens: [],
-                sentiment: null,
-                confidence: null,
-                actualLabel: r.label || null,
-                isBlank: String(r.ulasan || '').trim() === ''
-            }));
+            });
 
             currentDataset = [...rawDataset];
             pipelineStage = 'RAW';
@@ -937,44 +822,59 @@
         function renderAllTablesAndCharts() {
             document.getElementById('dataset-count').textContent = currentDataset.length;
 
-            // 1. Render Tabel Utama di Tab 1
+            // 1. Render Header & Isi Tabel Utama di Tab 1 (Dinamis sesuai kolom asli Excel/CSV)
+            const fullHead = document.getElementById('full-dataset-head');
             const fullBody = document.getElementById('full-dataset-body');
+
+            let headHtml = `<tr><th class="py-3 px-4 w-12">No</th>`;
+            rawHeaders.forEach(h => {
+                headHtml += `<th class="py-3 px-4 whitespace-nowrap">${escapeHtml(h)}</th>`;
+            });
+            if (pipelineStage !== 'RAW') {
+                headHtml += `<th class="py-3 px-4 bg-indigo-50/70 text-indigo-700 whitespace-nowrap">Hasil Cleaning (Emoji & Slang)</th>`;
+            }
+            if (pipelineStage === 'LABELED') {
+                headHtml += `<th class="py-3 px-4 bg-emerald-50/70 text-emerald-700 whitespace-nowrap">Label Sentimen (NB)</th>`;
+                headHtml += `<th class="py-3 px-4 bg-emerald-50/70 text-emerald-700 whitespace-nowrap">Confidence</th>`;
+            }
+            headHtml += `</tr>`;
+            fullHead.innerHTML = headHtml;
+
             fullBody.innerHTML = currentDataset.map((item, idx) => {
                 const isBlankRow = item.isBlank;
                 const rowClass = isBlankRow ? 'bg-rose-50/60' : 'hover:bg-slate-50';
 
-                const rawDisplay = isBlankRow
-                    ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-xs font-semibold"><i class="fa-solid fa-ban"></i> [DATA KOSONG / BLANK]</span>`
-                    : `<span class="text-slate-700">${escapeHtml(item.ulasanMentah)}</span>`;
+                let rowHtml = `<tr class="${rowClass}"><td class="py-3 px-4 text-slate-400 text-xs">${idx + 1}</td>`;
 
-                const cleanDisplay = item.ulasanBersih !== null
-                    ? `<span class="text-xs font-mono text-indigo-700 bg-indigo-50/70 px-2 py-1 rounded">${escapeHtml(item.ulasanBersih)}</span>`
-                    : `<span class="text-xs italic text-slate-400">Menunggu tahap cleaning...</span>`;
+                // Tampilkan setiap kolom asli persis seperti di Excel/CSV
+                rawHeaders.forEach((_, colIdx) => {
+                    const cellVal = item.rawCells[colIdx] !== undefined ? String(item.rawCells[colIdx]) : '';
+                    if (cellVal.trim() === '') {
+                        rowHtml += `<td class="py-3 px-4"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-xs font-semibold"><i class="fa-solid fa-ban"></i> [KOSONG]</span></td>`;
+                    } else {
+                        rowHtml += `<td class="py-3 px-4 max-w-xs text-slate-700">${escapeHtml(cellVal)}</td>`;
+                    }
+                });
 
-                let labelDisplay = `<span class="text-xs italic text-slate-400">Belum dilabeli</span>`;
-                if (item.sentiment) {
+                // Tambahkan kolom Hasil Cleaning jika sudah masuk Tahap 2 atau Tahap 3
+                if (pipelineStage !== 'RAW') {
+                    rowHtml += `<td class="py-3 px-4 max-w-xs bg-indigo-50/20"><span class="text-xs font-mono text-indigo-700 bg-indigo-50 px-2 py-1 rounded inline-block">${escapeHtml(item.ulasanBersih || '')}</span></td>`;
+                }
+
+                // Tambahkan kolom Label & Confidence jika sudah masuk Tahap 3
+                if (pipelineStage === 'LABELED') {
                     const badge = {
                         positif: 'bg-emerald-100 text-emerald-700 border-emerald-200',
                         negatif: 'bg-rose-100 text-rose-700 border-rose-200',
                         netral: 'bg-amber-100 text-amber-700 border-amber-200'
-                    }[item.sentiment];
-                    labelDisplay = `<span class="px-2.5 py-1 rounded-full text-xs font-bold uppercase border ${badge}">${item.sentiment}</span>`;
+                    }[item.sentiment] || 'bg-slate-100 text-slate-600';
+
+                    rowHtml += `<td class="py-3 px-4 bg-emerald-50/20"><span class="px-2.5 py-1 rounded-full text-xs font-bold uppercase border ${badge}">${item.sentiment}</span></td>`;
+                    rowHtml += `<td class="py-3 px-4 bg-emerald-50/20 font-mono text-xs font-semibold text-slate-700">${item.confidence}%</td>`;
                 }
 
-                const confDisplay = item.confidence !== null
-                    ? `<span class="font-mono text-xs font-semibold text-slate-700">${item.confidence}%</span>`
-                    : `<span class="text-xs text-slate-300">-</span>`;
-
-                return `
-                    <tr class="${rowClass}">
-                        <td class="py-3 px-4 text-slate-400 text-xs">${idx + 1}</td>
-                        <td class="py-3 px-4 font-medium text-slate-800">${escapeHtml(item.nama)}</td>
-                        <td class="py-3 px-4 max-w-xs">${rawDisplay}</td>
-                        <td class="py-3 px-4 max-w-xs">${cleanDisplay}</td>
-                        <td class="py-3 px-4">${labelDisplay}</td>
-                        <td class="py-3 px-4">${confDisplay}</td>
-                    </tr>
-                `;
+                rowHtml += `</tr>`;
+                return rowHtml;
             }).join('');
 
             // 2. Hitung Statistik Dashboard (Hanya menghitung data yang sudah dilabeli)
@@ -1097,19 +997,23 @@
 
                     const firstRowLower = rawMatrix[0].map(c => String(c).toLowerCase().trim());
                     const hasHeader = firstRowLower.some(c =>
-                        ['ulasan', 'review', 'komentar', 'teks', 'text', 'nama', 'user', 'label', 'sentimen'].includes(c)
+                        ['ulasan', 'review', 'komentar', 'teks', 'text', 'content', 'nama', 'user', 'username', 'rating', 'score', 'tanggal', 'date', 'at', 'label', 'sentimen'].some(k => c.includes(k))
                     );
 
                     let ulasanIdx = -1;
                     let namaIdx = -1;
                     let labelIdx = -1;
                     let startIndex = 0;
+                    let detectedHeaders = [];
 
                     if (hasHeader) {
                         startIndex = 1;
-                        namaIdx = firstRowLower.findIndex(c => c.includes('nama') || c.includes('user') || c.includes('pengguna'));
-                        ulasanIdx = firstRowLower.findIndex(c => c.includes('ulasan') || c.includes('review') || c.includes('komentar') || c.includes('teks') || c.includes('text'));
+                        detectedHeaders = rawMatrix[0].map((c, i) => String(c).trim() || `Kolom ${i + 1}`);
+                        namaIdx = firstRowLower.findIndex(c => c.includes('nama') || c.includes('user') || c.includes('pengguna') || c.includes('author'));
+                        ulasanIdx = firstRowLower.findIndex(c => c.includes('ulasan') || c.includes('review') || c.includes('komentar') || c.includes('teks') || c.includes('text') || c.includes('content'));
                         labelIdx = firstRowLower.findIndex(c => c.includes('label') || c.includes('sentimen') || c.includes('kelas'));
+                    } else {
+                        detectedHeaders = rawMatrix[0].map((_, i) => `Kolom ${i + 1}`);
                     }
 
                     if (ulasanIdx === -1) {
@@ -1126,7 +1030,7 @@
                         if (namaIdx === -1 && sampleRow.length > 1 && ulasanIdx !== 0) namaIdx = 0;
                     }
 
-                    // Simpan SEMUA baris termasuk baris blank/kosong sebagai Data Mentah
+                    // Simpan SEMUA baris dan SEMUA kolom asli persis seperti di Excel/CSV
                     const importedRawRows = [];
                     for (let i = startIndex; i < rawMatrix.length; i++) {
                         const row = rawMatrix[i];
@@ -1137,15 +1041,21 @@
                         const rawLabel = labelIdx !== -1 ? String(row[labelIdx] ?? '').toLowerCase().trim() : '';
                         const validLabel = ['positif', 'negatif', 'netral'].includes(rawLabel) ? rawLabel : null;
 
+                        // Pastikan panjang cell setiap baris sejajar dengan jumlah header
+                        const alignedCells = detectedHeaders.map((_, colIdx) =>
+                            row[colIdx] !== undefined && row[colIdx] !== null ? String(row[colIdx]) : ''
+                        );
+
                         importedRawRows.push({
+                            rawCells: alignedCells,
                             nama: namaUser,
                             ulasan: teksMentah,
                             label: validLabel
                         });
                     }
 
-                    loadRawDataset(importedRawRows);
-                    showToast(`Berhasil mengimpor ${importedRawRows.length} baris DATA MENTAH. Silakan lanjutkan ke Tahap 2 (Cleaning Data).`);
+                    loadRawDataset(importedRawRows, detectedHeaders);
+                    showToast(`Berhasil mengimpor ${importedRawRows.length} baris (${detectedHeaders.length} kolom asli). Silakan lanjutkan ke Tahap 2 (Cleaning Data).`);
                 } catch (err) {
                     console.error(err);
                     showToast('Gagal membaca file Excel.', 'error');
@@ -1363,7 +1273,7 @@
 
         function resetDefaultData() {
             document.getElementById('cleaning-summary-box').classList.add('hidden');
-            loadRawDataset(INITIAL_RAW_REVIEWS);
+            loadRawDataset(INITIAL_RAW_REVIEWS, ['Pengguna', 'Ulasan']);
             showToast('Data mentah awal (termasuk baris blank, slang & emoji) telah dimuat.');
         }
 
@@ -1376,7 +1286,7 @@
         }
 
         window.addEventListener('DOMContentLoaded', () => {
-            loadRawDataset(INITIAL_RAW_REVIEWS);
+            loadRawDataset(INITIAL_RAW_REVIEWS, ['Pengguna', 'Ulasan']);
         });
     </script>
 </body>
