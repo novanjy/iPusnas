@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+
 <html lang="id">
 <head>
     <meta charset="UTF-8">
@@ -46,15 +46,15 @@
         .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
     </style>
 </head>
-<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col lg:flex-row">
-
+<body class="bg-slate-50 text-slate-800 m-0 p-0">
     <!-- Toast Notification Container -->
     <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
 
-    <!-- Sidebar Navigation -->
-    <aside class="w-full lg:w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0 lg:min-h-screen sticky top-0 z-30">
-        <div class="p-5 flex items-center gap-3 border-b border-slate-800">
-            <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-lg shrink-0">
+    <!-- Wrapper Full-Width agar aman di GitHub Pages -->
+    <div class="w-full min-h-screen flex flex-col lg:flex-row">
+        <!-- Sidebar Navigation -->
+        <aside class="w-full lg:w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0 lg:min-h-screen z-30">
+            <div class="p-5 flex items-center gap-3 border-b border-slate-800">
                 <i class="fa-solid fa-book-open-reader text-lg"></i>
             </div>
             <div>
@@ -90,12 +90,12 @@
             <p class="font-semibold text-slate-400">Kelompok 10</p>
             <p class="mt-0.5">Analisis Sentimen Ulasan iPusnas</p>
         </div>
-    </aside>
+        </aside>
 
-    <!-- Main Content Area -->
-    <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-full overflow-x-hidden space-y-6">
+        <!-- Main Content Area -->
+        <main class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-full overflow-x-hidden space-y-6">
 
-        <!-- ========================================================= -->
+            <!-- ========================================================= -->
         <!-- TAB 1: IMPORT, CLEANING & PELABELAN                       -->
         <!-- ========================================================= -->
         <section id="tab-pipeline" class="space-y-6">
@@ -383,7 +383,8 @@
             </div>
         </section>
 
-    </main>
+        </main>
+    </div>
 
     <!-- ============================================================= -->
     <!-- JAVASCRIPT ENGINE                                             -->
